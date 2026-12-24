@@ -1,0 +1,68 @@
+name: Windows Build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Test and build agy-bridge.exe
+        shell: pwsh
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test -v ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -ldflags="-s -w" -o agy-bridge.exe .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force agy-bridge-Windows | Out-Null
+          Copy-Item agy-bridge.exe, README.md agy-bridge-Windows
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $bat = @(
+            "@echo off",
+            "chcp 65001 >nul",
+            "cd /d ""%~dp0""",
+            "echo ========================================================",
+            "echo   反重力 CLI (agy) 本地桥接服务 - 给 Wingmode 等软件使用",
+            "echo ========================================================",
+            "echo.",
+            "echo 在 Wingmode 的 Settings -^> Model -^> Local 中填写：",
+            "echo   地址 (Base URL) : http://127.0.0.1:8787/v1",
+            "echo   模型 (Model)    : agy/default",
+            "echo   密钥 (API Key)  : local",
+            "echo.",
+            "echo 使用期间请保持本窗口开启（按 Ctrl+C 关闭）。",
+            "echo.",
+            "agy-bridge.exe",
+            "pause"
+          ) -join "`r`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "agy-bridge-Windows\启动反重力桥接(给Wingmode用).bat"), $bat, $utf8NoBom)
+          Compress-Archive -Path agy-bridge-Windows -DestinationPath agy-bridge-Windows-x64.zip -Force
+          (Get-FileHash agy-bridge-Windows-x64.zip).Hash | Set-Content SHA256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agy-bridge-Windows
+          path: |
+            agy-bridge-Windows-x64.zip
+            SHA256.txt
